@@ -306,8 +306,10 @@ class ServerHandlers:
 
         try:
             body = await request.json()
-        except Exception:
-            raise web.HTTPBadRequest(text="Invalid JSON")
+        except web.HTTPRequestEntityTooLarge:
+            raise
+        except Exception as exc:
+            raise web.HTTPBadRequest(text=f"Invalid JSON: {exc}")
 
         message = body.get("message", "")
         has_payload = bool(body.get("payload"))
