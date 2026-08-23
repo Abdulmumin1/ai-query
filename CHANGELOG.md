@@ -1,6 +1,10 @@
 # Changelog
 Note: version releases in the 0.x.y range may introduce breaking changes.
 
+## 1.12.2
+
+- patch: Prevent idle eviction from cancelling active HTTP and mailbox operations, and settle pending callers when an agent stops.
+
 ## 1.12.1
 
 - patch: Keep cache-affinity request fields adapter-owned instead of sending OpenAI's prompt_cache_key to every compatible API.
