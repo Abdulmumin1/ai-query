@@ -334,25 +334,27 @@ class ServerHandlers:
             }
             if stream_mode == "events":
                 stream_req["stream"] = "events"
-            try:
-                await self._write_sse_stream_with_keepalives(
-                    response,
-                    agent.handle_request_stream(stream_req),
-                )
-            except Exception as e:
-                logger.exception("Streaming chat failed for agent %s", agent_id)
-                payload = {"error": str(e), "type": type(e).__name__}
-                await response.write(
-                    f"event: error\ndata: {json.dumps(payload)}\n\n".encode()
-                )
+            async with self.server.track_request(agent_id):
+                try:
+                    await self._write_sse_stream_with_keepalives(
+                        response,
+                        agent.handle_request_stream(stream_req),
+                    )
+                except Exception as e:
+                    logger.exception("Streaming chat failed for agent %s", agent_id)
+                    payload = {"error": str(e), "type": type(e).__name__}
+                    await response.write(
+                        f"event: error\ndata: {json.dumps(payload)}\n\n".encode()
+                    )
             return response
 
-        result = await agent.handle_request({
-            **body,
-            "action": "chat",
-            "message": message,
-            "payload": body.get("payload", {}),
-        })
+        async with self.server.track_request(agent_id):
+            result = await agent.handle_request({
+                **body,
+                "action": "chat",
+                "message": message,
+                "payload": body.get("payload", {}),
+            })
         return web.json_response(result)
 
     async def handle_invoke(self, request: web.Request) -> web.Response:
@@ -372,7 +374,10 @@ class ServerHandlers:
             raise web.HTTPBadRequest(text="Invalid JSON")
 
         payload = body.get("payload", body)
-        result = await agent.handle_request({"action": "invoke", "payload": payload})
+        async with self.server.track_request(agent_id):
+            result = await agent.handle_request(
+                {"action": "invoke", "payload": payload}
+            )
         return web.json_response(result)
 
     async def handle_action(self, request: web.Request) -> web.Response:
@@ -392,25 +397,26 @@ class ServerHandlers:
         except Exception:
             body = {}
 
-        try:
-            result = await agent.handle_request(
-                {
-                    "action": "action",
-                    "name": action_name,
-                    "params": body,
-                }
-            )
-        except (TypeError, ValueError) as exc:
-            return web.json_response(
-                {"error": str(exc), "type": type(exc).__name__},
-                status=400,
-            )
-        except Exception as exc:
-            logger.exception("Action %s failed for agent %s", action_name, agent_id)
-            return web.json_response(
-                {"error": str(exc), "type": type(exc).__name__},
-                status=500,
-            )
+        async with self.server.track_request(agent_id):
+            try:
+                result = await agent.handle_request(
+                    {
+                        "action": "action",
+                        "name": action_name,
+                        "params": body,
+                    }
+                )
+            except (TypeError, ValueError) as exc:
+                return web.json_response(
+                    {"error": str(exc), "type": type(exc).__name__},
+                    status=400,
+                )
+            except Exception as exc:
+                logger.exception("Action %s failed for agent %s", action_name, agent_id)
+                return web.json_response(
+                    {"error": str(exc), "type": type(exc).__name__},
+                    status=500,
+                )
         status = 400 if "error" in result else 200
         return web.json_response(result, status=status)
 
@@ -430,7 +436,8 @@ class ServerHandlers:
         except Exception:
             raise web.HTTPBadRequest(text="Invalid JSON")
 
-        result = await agent.handle_request(body)
+        async with self.server.track_request(agent_id):
+            result = await agent.handle_request(body)
         return web.json_response(result)
 
     async def _hydrate_or_404(self, agent_id: str) -> Any:
@@ -500,6 +507,8 @@ class ServerHandlers:
             data.append({
                 "id": aid,
                 "connections": meta.connection_count,
+                "active_requests": meta.active_requests,
+                "busy": self.server.is_agent_busy(aid),
                 "last_activity": meta.last_activity
             })
         return web.json_response({"agents": data})

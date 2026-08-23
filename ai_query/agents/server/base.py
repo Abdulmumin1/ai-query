@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import time
-from typing import TYPE_CHECKING, Any, Callable, Awaitable, Union
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, Awaitable, Union
 
 from aiohttp import web
 
@@ -175,6 +176,26 @@ class AgentServer:
         """List all active agent IDs."""
         return list(self._agents.keys())
 
+    def is_agent_busy(self, agent_id: str) -> bool:
+        """Whether an agent is serving a request or processing mailbox work."""
+        meta = self._agents.get(agent_id)
+        return bool(
+            meta is not None
+            and (meta.active_requests > 0 or meta.agent.is_busy)
+        )
+
+    @asynccontextmanager
+    async def track_request(self, agent_id: str) -> AsyncIterator[None]:
+        """Keep an agent resident while an HTTP request is using it."""
+        meta = self._agents[agent_id]
+        meta.active_requests += 1
+        meta.last_activity = time.time()
+        try:
+            yield
+        finally:
+            meta.active_requests -= 1
+            meta.last_activity = time.time()
+
     # ─── Lifecycle Hooks ─────────────────────────────────────────────────
 
     async def on_agent_create(self, agent: "Agent") -> None:
@@ -200,20 +221,23 @@ class AgentServer:
 
         while True:
             await asyncio.sleep(check_interval)
-            now = time.time()
+            await self._evict_idle_agents(time.time())
 
-            for agent_id in list(self._agents.keys()):
-                meta = self._agents.get(agent_id)
-                if meta is None:
-                    continue
-
-                # Only evict if no connections and idle timeout exceeded
-                if (
-                    meta.connection_count == 0
-                    and now - meta.last_activity > self._config.idle_timeout
-                ):
-                    # print(f"Evicting idle agent: {agent_id}")
-                    await self.evict(agent_id)
+    async def _evict_idle_agents(self, now: float) -> None:
+        """Evict agents that have no connections, requests, or mailbox work."""
+        idle_timeout = self._config.idle_timeout
+        if idle_timeout is None:
+            return
+        for agent_id in list(self._agents.keys()):
+            meta = self._agents.get(agent_id)
+            if meta is None:
+                continue
+            if (
+                meta.connection_count == 0
+                and not self.is_agent_busy(agent_id)
+                and now - meta.last_activity > idle_timeout
+            ):
+                await self.evict(agent_id)
 
     async def _shutdown(self, runner: web.AppRunner) -> None:
         """Gracefully shut down the server and all agents."""

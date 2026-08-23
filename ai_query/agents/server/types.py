@@ -33,3 +33,4 @@ class AgentMeta:
     agent: Any  # Agent instance
     last_activity: float = field(default_factory=time.time)
     connection_count: int = 0
+    active_requests: int = 0

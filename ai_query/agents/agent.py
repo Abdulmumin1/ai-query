@@ -303,6 +303,7 @@ class Agent(Generic[StateT]):
         # Actor mailbox for serialized message processing
         self._mailbox: asyncio.Queue[_Envelope] = asyncio.Queue()
         self._processor_task: Union[asyncio.Task, None] = None
+        self._active_envelope: Union[_Envelope, None] = None
         self._running = False
         self._start_lock = asyncio.Lock()
 
@@ -349,6 +350,11 @@ class Agent(Generic[StateT]):
     def context(self) -> Context:
         """Context for the current task's mailbox invocation."""
         return self._context_var.get()
+
+    @property
+    def is_busy(self) -> bool:
+        """Whether this agent owns an active or queued mailbox operation."""
+        return self._active_envelope is not None or not self._mailbox.empty()
 
     # ─── Event Emission (The Core API) ─────────────────────────────────────
 
@@ -991,6 +997,7 @@ class Agent(Generic[StateT]):
             except asyncio.CancelledError:
                 pass
             self._processor_task = None
+        self._cancel_queued_envelopes()
         await self.on_stop()
 
     async def on_start(self) -> None:
@@ -1034,15 +1041,38 @@ class Agent(Generic[StateT]):
             except asyncio.CancelledError:
                 break
 
+            self._active_envelope = envelope
             try:
                 result = await self._handle_envelope(envelope)
                 if envelope.future is not None and not envelope.future.done():
                     envelope.future.set_result(result)
+            except asyncio.CancelledError:
+                self._cancel_envelope(envelope)
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise
             except Exception as e:
                 if envelope.future is not None and not envelope.future.done():
                     envelope.future.set_exception(e)
             finally:
+                self._active_envelope = None
                 self._mailbox.task_done()
+
+    @staticmethod
+    def _cancel_envelope(envelope: _Envelope) -> None:
+        if envelope.call_observer is not None:
+            envelope.call_observer.close()
+        if envelope.future is not None and not envelope.future.done():
+            envelope.future.cancel()
+
+    def _cancel_queued_envelopes(self) -> None:
+        while True:
+            try:
+                envelope = self._mailbox.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            self._cancel_envelope(envelope)
+            self._mailbox.task_done()
 
     async def _handle_envelope(self, envelope: _Envelope) -> Any:
         context_token = self._context_var.set(
