@@ -1,0 +1,4 @@
+{
+  "type": "patch",
+  "description": "Prevent idle eviction from cancelling active HTTP and mailbox operations, and settle pending callers when an agent stops."
+}
