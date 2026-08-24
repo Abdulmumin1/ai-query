@@ -123,6 +123,7 @@
             "group": "Agent Classes",
             "pages": [
               "reference/agent",
+              "reference/agent-session",
               "reference/agent-turn",
               "reference/agent-backends",
               "reference/agent-server",

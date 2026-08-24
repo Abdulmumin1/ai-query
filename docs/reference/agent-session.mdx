@@ -1,0 +1,171 @@
+---
+title: "Agent Sessions"
+description: "API reference for hydrated sessions and server session catalogs"
+---
+
+A session is one persistent agent conversation. `agent.session` controls a hydrated session, while `server.sessions` lists and manages both persisted and active sessions.
+
+## Imports
+
+```python
+from ai_query.agents import (
+    AgentSession,
+    AgentSessionCatalog,
+    AgentSessionInfo,
+    AgentSessionPage,
+    AgentSessionSnapshot,
+)
+```
+
+## Hydrated session
+
+```python
+session = agent.session
+snapshot = await session.snapshot()
+```
+
+<ResponseField name="id" type="str">
+  The owning agent ID.
+</ResponseField>
+
+<ResponseField name="active_turn" type="AgentTurn | None">
+  The current unfinished turn, if one exists.
+</ResponseField>
+
+### snapshot
+
+```python
+async def snapshot(self) -> AgentSessionSnapshot
+```
+
+Returns an immutable copy of the current state, messages, replayable events, and framework-owned timestamps. The agent is started automatically if needed.
+
+```python
+snapshot = await agent.session.snapshot()
+print(snapshot.id, snapshot.state)
+for message in snapshot.messages:
+    print(message.role, message.content)
+```
+
+### replace_messages
+
+```python
+async def replace_messages(self, messages: Sequence[Message]) -> None
+```
+
+Validates, copies, and persists a replacement message history. Raises `RuntimeError` while a turn is active.
+
+```python
+await agent.session.replace_messages(compacted_messages)
+```
+
+### clear_messages
+
+```python
+async def clear_messages(self) -> None
+```
+
+Clears and persists the message history. Existing `agent.clear()` remains available as a compatibility method.
+
+### replay_events
+
+```python
+async def replay_events(self, after_id: int = 0) -> AsyncIterator[Event]
+```
+
+Yields replayable application events after the given event ID.
+
+### clear_events
+
+```python
+async def clear_events(self) -> None
+```
+
+Clears persisted replay events and resets the event counter.
+
+### turn
+
+```python
+def turn(
+    self,
+    content: Content,
+    *,
+    options: TurnOptions | None = None,
+) -> AgentTurn
+```
+
+Creates the session's active turn. A session permits one active turn at a time. `agent.turn()` delegates to this method.
+
+### abort
+
+```python
+async def abort(self, reason: str | None = None) -> bool
+```
+
+Aborts the active turn and returns `True`. Returns `False` when the session is idle.
+
+## Server session catalog
+
+Pass the storage shared by server agents when persisted sessions must be discoverable before hydration:
+
+```python
+storage = SQLiteStorage("agents.db")
+server = AgentServer(MyAgent, session_storage=storage)
+
+page = await server.sessions.list(page=1, page_size=20)
+info = await server.sessions.get("conversation-123")
+await server.sessions.evict("conversation-123")
+await server.sessions.delete("conversation-123")
+```
+
+Without `session_storage`, active agents still appear. Persisted sessions are discovered from active agents' storage backends.
+
+### list
+
+```python
+async def list(
+    self,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+) -> AgentSessionPage
+```
+
+Returns sessions ordered by most recent update. `AgentSessionPage.items` is an immutable tuple and `total_pages` is computed from `total` and `page_size`.
+
+### get
+
+```python
+async def get(self, session_id: str) -> AgentSessionInfo | None
+```
+
+Returns merged persisted and live metadata without hydrating an inactive agent.
+
+`AgentSessionInfo` includes:
+
+- `id`
+- `persisted` and `active`
+- copied `state`
+- `message_count` and `event_count`
+- `created_at` and `updated_at`
+- live `last_activity` and `connection_count`
+
+### evict
+
+```python
+async def evict(self, session_id: str) -> bool
+```
+
+Removes an active agent from memory while preserving persisted session data. Returns whether an active agent was found.
+
+### delete
+
+```python
+async def delete(self, session_id: str) -> bool
+```
+
+Evicts an active agent and deletes its state, messages, events, and framework session metadata. Returns whether the session existed.
+
+## Existing storage data
+
+Session discovery supports existing `{agent_id}:state`, `{agent_id}:messages`, and `{agent_id}:event_log` records. Legacy records receive a small session manifest when first discovered; no manual migration is required.

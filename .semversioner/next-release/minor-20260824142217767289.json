@@ -1,0 +1,4 @@
+{
+  "type": "minor",
+  "description": "Add first-class hydrated agent sessions, stable turn steering controls, and persisted server session catalogs"
+}

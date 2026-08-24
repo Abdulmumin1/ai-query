@@ -19,6 +19,8 @@ from ai_query.agents.websocket import ConnectionContext
 
 if TYPE_CHECKING:
     from ai_query.agents.agent import Agent
+    from ai_query.agents.session import AgentSessionCatalog
+    from ai_query.agents.storage import Storage
     from ai_query.agents.transport import AgentTransport
     from ai_query.agents.events import EventBus
 
@@ -36,6 +38,7 @@ class AgentServer:
         config: Union["AgentServerConfig", None] = None,
         transport: Union["AgentTransport", None] = None,
         event_bus: Union["EventBus", None] = None,
+        session_storage: Union["Storage", None] = None,
     ):
         """Initialize the agent server.
 
@@ -64,8 +67,18 @@ class AgentServer:
         self._event_bus = event_bus
         self._transport_initialized = False
         self._event_bus_initialized = False
+        from ai_query.agents.session import AgentSessionCatalog
+
+        self._sessions: AgentSessionCatalog = AgentSessionCatalog(
+            self, session_storage
+        )
 
     # ─── Core API ────────────────────────────────────────────────────────
+
+    @property
+    def sessions(self) -> AgentSessionCatalog:
+        """Persisted and active sessions owned by this server."""
+        return self._sessions
 
     def get_or_create(self, agent_id: str) -> Agent:
         """Get or lazily create an agent by ID using the Registry."""

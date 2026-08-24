@@ -68,6 +68,15 @@ class TurnResult:
     termination: TurnTermination | None = None
 
 
+@dataclass(frozen=True)
+class SteeringEntry:
+    """One queued steering message with a stable cancellation ID."""
+
+    id: str
+    message: Message
+    created_at: float
+
+
 @dataclass
 class TurnStarted:
     type: Literal["turn.started"]
@@ -162,7 +171,7 @@ class AgentTurn:
         self.message = Message(role="user", content=message)
         self._controller = AbortController()
         self._events: asyncio.Queue[TurnEvent | None] = asyncio.Queue()
-        self._steering: asyncio.Queue[Message] = asyncio.Queue()
+        self._steering: list[SteeringEntry] = []
         self._task: asyncio.Task[TurnResult] | None = None
         self._result: TurnResult | None = None
         self._started = False
@@ -177,6 +186,14 @@ class AgentTurn:
     def started(self) -> bool:
         return self._started
 
+    @property
+    def signal(self) -> AbortSignal:
+        return self._controller.signal
+
+    @property
+    def pending_steering(self) -> tuple[SteeringEntry, ...]:
+        return tuple(self._steering)
+
     def abort(self, reason: str | None = None) -> None:
         self._controller.abort(reason)
 
@@ -185,16 +202,36 @@ class AgentTurn:
         message: "Content",
         *,
         role: Literal["user", "system"] = "user",
-    ) -> None:
-        await self._steering.put(Message(role=role, content=message))
+    ) -> SteeringEntry:
+        if self._done:
+            raise RuntimeError("Cannot steer a completed turn")
+        entry = SteeringEntry(
+            id=uuid.uuid4().hex,
+            message=Message(role=role, content=message),
+            created_at=time.time(),
+        )
+        self._steering.append(entry)
+        return entry
 
     async def steer(
         self,
         message: "Content",
         *,
         role: Literal["user", "system"] = "user",
-    ) -> None:
-        await self.send(message, role=role)
+    ) -> SteeringEntry:
+        return await self.send(message, role=role)
+
+    async def cancel_steering(self, steering_id: str) -> bool:
+        for index, entry in enumerate(self._steering):
+            if entry.id == steering_id:
+                del self._steering[index]
+                return True
+        return False
+
+    def _drain_steering(self) -> list[Message]:
+        entries = self._steering
+        self._steering = []
+        return [entry.message for entry in entries]
 
     async def events(self) -> AsyncIterator[TurnEvent]:
         self._ensure_started()
@@ -264,8 +301,7 @@ class AgentTurn:
         async def on_step_start(event: StepStartEvent) -> StepControl | None:
             await self._put_event(StepStarted(type="step.started", step_number=event.step_number))
             injected: list[Message] = []
-            while not self._steering.empty():
-                injected.append(await self._steering.get())
+            injected.extend(self._drain_steering())
             hook_control = await before_step_hook(event)
             if injected:
                 self.agent.messages.extend(injected)
@@ -423,4 +459,5 @@ class AgentTurn:
             raise
         finally:
             self._done = True
+            self.agent._finish_turn(self)
             await self._events.put(None)

@@ -142,6 +142,24 @@ class SQLiteStorage:
             conn.execute("DELETE FROM event_log_meta WHERE key = ?", (key,))
             conn.execute("DELETE FROM kv_store WHERE key = ?", (key,))
 
+    async def event_keys(self) -> list[str]:
+        """List session event-log keys without loading event payloads."""
+        conn = self._get_connection()
+        rows = conn.execute(
+            "SELECT key FROM event_log UNION SELECT key FROM event_log_meta"
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    async def event_count(self, key: str) -> int:
+        """Count retained events without loading their payloads."""
+        conn = self._get_connection()
+        self._migrate_legacy_event_log(conn, key, limit=None)
+        row = conn.execute(
+            "SELECT COUNT(*) FROM event_log WHERE key = ?",
+            (key,),
+        ).fetchone()
+        return int(row[0]) if row is not None else 0
+
     @staticmethod
     def _set_event_counter(
         conn: sqlite3.Connection,

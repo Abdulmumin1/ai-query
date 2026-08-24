@@ -123,6 +123,10 @@ class Agent(Generic[StateT]):
   Current message history.
 </ResponseField>
 
+<ResponseField name="session" type="AgentSession">
+  Public access to snapshots, safe message editing, event replay, and the active turn. See [Agent Sessions](/reference/agent-session).
+</ResponseField>
+
 ## start
 
 ```python
@@ -214,7 +218,7 @@ def turn(
 ) -> AgentTurn
 ```
 
-Creates a live turn. The turn starts lazily when `events()`, `text_stream()`, or `result()` is consumed.
+Creates the session's live turn. The turn starts lazily when `events()`, `text_stream()`, or `result()` is consumed. A session permits one active turn at a time.
 
 Raises:
 

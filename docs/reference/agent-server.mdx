@@ -75,6 +75,9 @@ class AgentServer:
         self,
         target: Agent | AgentRegistry,
         config: AgentServerConfig | None = None,
+        transport: AgentTransport | None = None,
+        event_bus: EventBus | None = None,
+        session_storage: Storage | None = None,
     )
 ```
 
@@ -87,6 +90,16 @@ class AgentServer:
 <ParamField path="config" type="AgentServerConfig | None">
   Optional configuration. Uses defaults if not provided.
 </ParamField>
+
+<ParamField path="session_storage" type="Storage | None">
+  Shared storage used by `server.sessions` to discover persisted sessions before they are hydrated.
+</ParamField>
+
+## Properties
+
+<ResponseField name="sessions" type="AgentSessionCatalog">
+  Lists and manages persisted and active sessions. See [Agent Sessions](/reference/agent-session).
+</ResponseField>
 
 ---
 

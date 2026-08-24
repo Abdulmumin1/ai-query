@@ -60,6 +60,14 @@ turn = agent.turn("Fix the failing test")
   `True` after the turn finishes, fails, or is aborted.
 </ResponseField>
 
+<ResponseField name="signal" type="AbortSignal">
+  Public abort signal for tools and other work tied to this turn.
+</ResponseField>
+
+<ResponseField name="pending_steering" type="tuple[SteeringEntry, ...]">
+  Immutable ordered snapshot of steering messages waiting for a safe step boundary.
+</ResponseField>
+
 ## events
 
 ```python
@@ -148,10 +156,10 @@ async def send(
     message: Content,
     *,
     role: Literal["user", "system"] = "user",
-) -> None
+) -> SteeringEntry
 ```
 
-Queues a steering message for the next safe step boundary.
+Queues a steering message for the next safe step boundary and returns its stable ID.
 
 Parameters:
 
@@ -177,10 +185,18 @@ async def steer(
     message: Content,
     *,
     role: Literal["user", "system"] = "user",
-) -> None
+) -> SteeringEntry
 ```
 
 Alias for `send()`.
+
+## cancel_steering
+
+```python
+async def cancel_steering(self, steering_id: str) -> bool
+```
+
+Removes a queued steering entry by its stable ID. Returns `False` if the entry was already claimed or canceled.
 
 ## abort
 

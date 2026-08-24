@@ -60,6 +60,7 @@ from ai_query.types import (
 
 if TYPE_CHECKING:
     from ai_query.agents.events import EventBus
+    from ai_query.agents.session import AgentSession
     from ai_query.agents.transport import AgentTransport
     from ai_query.agents.transport.base import _AgentCallEventObserver
     from ai_query.agents.turn import AgentTurn, TurnOptions
@@ -280,6 +281,8 @@ class Agent(Generic[StateT]):
         # Agent state
         self._state: Union[StateT, None] = None
         self._messages: List[Message] = []
+        self._session: AgentSession | None = None
+        self._active_turn: AgentTurn | None = None
 
         # Event log for durability & replay
         self._event_log: List[Dict[str, Any]] = []
@@ -347,6 +350,15 @@ class Agent(Generic[StateT]):
         return self._messages
 
     @property
+    def session(self) -> AgentSession:
+        """The persistent conversation and its active turn."""
+        if self._session is None:
+            from ai_query.agents.session import AgentSession
+
+            self._session = AgentSession(self)
+        return self._session
+
+    @property
     def context(self) -> Context:
         """Context for the current task's mailbox invocation."""
         return self._context_var.get()
@@ -354,7 +366,11 @@ class Agent(Generic[StateT]):
     @property
     def is_busy(self) -> bool:
         """Whether this agent owns an active or queued mailbox operation."""
-        return self._active_envelope is not None or not self._mailbox.empty()
+        return (
+            self._active_envelope is not None
+            or not self._mailbox.empty()
+            or self.session.active_turn is not None
+        )
 
     # ─── Event Emission (The Core API) ─────────────────────────────────────
 
@@ -438,6 +454,12 @@ class Agent(Generic[StateT]):
                 await storage.delete_events(f"{self._id}:event_log")
             else:
                 await self._storage.delete(f"{self._id}:event_log")
+        from ai_query.agents.session import _SessionRepository
+
+        await _SessionRepository(self._storage, self._id).touch(
+            message_count=len(self._messages),
+            event_count=0,
+        )
 
     def _event_log_storage(self) -> EventLogStorage | None:
         if isinstance(self._storage, EventLogStorage):
@@ -502,6 +524,12 @@ class Agent(Generic[StateT]):
         """Persist the current state to storage."""
         payload = self._get_state_dict()
         await self._storage.set(f"{self._id}:state", payload)
+        from ai_query.agents.session import _SessionRepository
+
+        await _SessionRepository(self._storage, self._id).touch(
+            message_count=len(self._messages),
+            event_count=len(self._event_log),
+        )
 
     def _get_state_dict(self) -> Dict[str, Any]:
         """Convert state to a dictionary for storage or transit."""
@@ -516,11 +544,17 @@ class Agent(Generic[StateT]):
     async def clear(self) -> None:
         """Clear message history."""
         self._messages = []
-        await self._storage.set(f"{self._id}:messages", [])
+        await self._persist_messages()
 
     async def _persist_messages(self) -> None:
         await self._storage.set(
             f"{self._id}:messages", [message.to_dict() for message in self._messages]
+        )
+        from ai_query.agents.session import _SessionRepository
+
+        await _SessionRepository(self._storage, self._id).touch(
+            message_count=len(self._messages),
+            event_count=len(self._event_log),
         )
 
     def _append_step_message(self, step: StepResult) -> None:
@@ -837,14 +871,11 @@ class Agent(Generic[StateT]):
         options: Any = None,
     ) -> Any:
         """Create a live turn for advanced eventful execution."""
-        from ai_query.agents.turn import AgentTurn
+        return self.session.turn(message, options=options)
 
-        if self.model is None:
-            raise ValueError(
-                "No model provided for Agent. Please pass a model to the Agent constructor "
-                "or set agent.model before calling turn()."
-            )
-        return AgentTurn(self, message, options=options)
+    def _finish_turn(self, turn: AgentTurn) -> None:
+        if self._active_turn is turn:
+            self._active_turn = None
 
     async def run(
         self,
@@ -989,6 +1020,13 @@ class Agent(Generic[StateT]):
 
     async def stop(self) -> None:
         """Stop the agent."""
+        active_turn = self.session.active_turn
+        if active_turn is not None:
+            active_turn.abort("Agent stopped")
+            task = active_turn._task
+            if task is not None and task is not asyncio.current_task():
+                await asyncio.gather(task, return_exceptions=True)
+            self._finish_turn(active_turn)
         self._running = False
         if self._processor_task is not None:
             self._processor_task.cancel()
