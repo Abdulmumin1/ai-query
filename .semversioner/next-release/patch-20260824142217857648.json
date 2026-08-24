@@ -1,4 +1,0 @@
-{
-  "type": "patch",
-  "description": "Preserve image content parts in agent server response payloads"
-}

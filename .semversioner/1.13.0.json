@@ -1,0 +1,14 @@
+{
+  "changes": [
+    {
+      "description": "Add first-class hydrated agent sessions, stable turn steering controls, and persisted server session catalogs",
+      "type": "minor"
+    },
+    {
+      "description": "Preserve image content parts in agent server response payloads",
+      "type": "patch"
+    }
+  ],
+  "created_at": "2026-08-24T14:23:18+00:00",
+  "version": "1.13.0"
+}

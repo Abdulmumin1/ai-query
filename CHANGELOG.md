@@ -1,6 +1,11 @@
 # Changelog
 Note: version releases in the 0.x.y range may introduce breaking changes.
 
+## 1.13.0
+
+- minor: Add first-class hydrated agent sessions, stable turn steering controls, and persisted server session catalogs
+- patch: Preserve image content parts in agent server response payloads
+
 ## 1.12.2
 
 - patch: Prevent idle eviction from cancelling active HTTP and mailbox operations, and settle pending callers when an agent stops.
